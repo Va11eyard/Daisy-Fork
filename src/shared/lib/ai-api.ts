@@ -8,6 +8,12 @@
  */
 
 import type { DaisyDebugContext } from '@/shared/types/daisy'
+import {
+  hasLanguageLock,
+  languageLockSuffix,
+  replyScriptMismatches,
+  resolveReplyLanguage,
+} from '@/shared/lib/reply-language'
 
 /** Read AI API config at request time (not at module load) so runtime env vars are always picked up */
 function getApiBaseUrl(): string {
@@ -218,6 +224,7 @@ export async function sendChatMessage(
   }
 ): Promise<AIApiResponse> {
   const endpoint = getApiBaseUrl();
+  const replyLang = resolveReplyLanguage(text, options?.locale)
 
   const requestBody: Record<string, unknown> = {
     message: text,
@@ -240,9 +247,7 @@ export async function sendChatMessage(
   if (options?.persona != null && options.persona !== '') {
     requestBody.persona = options.persona;
   }
-  if (options?.locale != null && options.locale !== '') {
-    requestBody.locale = options.locale;
-  }
+  requestBody.locale = replyLang;
   if (options?.psych_profile != null) {
     requestBody.psych_profile = options.psych_profile;
   }
@@ -266,7 +271,7 @@ export async function sendChatMessage(
     const timeoutId = setTimeout(() => controller.abort(), 180000);
 
     console.log('📞 Calling Azure ML fetch now...', { endpoint: endpoint.substring(0, 60) + '...' });
-    const deployment = resolveAmlDeployment(options?.locale);
+    const deployment = resolveAmlDeployment(replyLang);
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${getApiKey()}`
@@ -365,7 +370,21 @@ export async function sendChatMessage(
     }
     const responseStr = String(responseText);
 
-    const normalizedResponse = normalizeTherapyResponse(responseStr);
+    let normalizedResponse = normalizeTherapyResponse(responseStr);
+
+    if (
+      replyScriptMismatches(normalizedResponse, replyLang) &&
+      !hasLanguageLock(text)
+    ) {
+      console.warn('reply_language_mismatch_retry', { replyLang })
+      return sendChatMessage(
+        `${text}${languageLockSuffix(replyLang)}`,
+        userId,
+        sessionId,
+        conversationHistory,
+        { ...options, locale: replyLang }
+      )
+    }
 
     console.log('✅ Azure ML response normalized:', {
       originalLength: responseStr.length,

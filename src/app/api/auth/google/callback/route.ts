@@ -11,6 +11,7 @@ import {
   resolveOAuthRedirectLocale,
 } from '@/shared/lib/locale-detection'
 import { defaultLocale } from '@/i18n'
+import { hasUnlimitedAccess } from '@/shared/lib/unlimited-access'
 
 /**
  * Альтернативный callback (/api/auth/google/callback).
@@ -96,6 +97,13 @@ export async function GET(req: NextRequest) {
 
     const onboardingData = await prisma.onboardingData.findUnique({ where: { userId: user.id } })
     const isOnboarded = onboardingData?.completed ?? false
+    const unlimited = hasUnlimitedAccess(user.email)
+    if (unlimited) {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { subscriptionStatus: 'active' },
+      })
+    }
 
     const tokenPayload: User = {
       id: user.id,
@@ -104,7 +112,7 @@ export async function GET(req: NextRequest) {
       isOnboarded,
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
-      subscriptionStatus: 'trial',
+      subscriptionStatus: unlimited ? 'active' : 'trial',
       trialEndsAt: null,
     }
     const authToken = AuthService.generateToken(tokenPayload)

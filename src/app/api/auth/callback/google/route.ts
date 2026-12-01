@@ -8,6 +8,7 @@ import {
   OAUTH_LOCALE_COOKIE,
   resolveOAuthRedirectLocale,
 } from '@/shared/lib/locale-detection'
+import { hasUnlimitedAccess } from '@/shared/lib/unlimited-access'
 
 export const dynamic = 'force-dynamic'
 
@@ -167,6 +168,7 @@ export async function GET(request: NextRequest) {
             password: '',
             googleId: googleUser.id,
             locale: redirectLocale,
+            ...(hasUnlimitedAccess(googleUser.email) ? { subscriptionStatus: 'active' } : {}),
             ...(acquisition && {
               acquisitionSource: acquisition.source,
               acquisitionDetail: acquisition.detail,
@@ -229,8 +231,16 @@ export async function GET(request: NextRequest) {
 
     const isOnboarded = onboardingData?.completed ?? false
 
+    const unlimited = hasUnlimitedAccess(user.email)
+    if (unlimited) {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { subscriptionStatus: 'active' },
+      })
+    }
+
     // Generate JWT token
-    const trialEndsAt = isNewUser ? AuthService.generateTrialEndDate() : null
+    const trialEndsAt = unlimited || !isNewUser ? null : AuthService.generateTrialEndDate()
     const token = AuthService.generateToken({
       id: user.id,
       email: user.email,
@@ -238,7 +248,7 @@ export async function GET(request: NextRequest) {
       isOnboarded,
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
-      subscriptionStatus: isNewUser ? 'trial' : 'active',
+      subscriptionStatus: unlimited || !isNewUser ? 'active' : 'trial',
       trialEndsAt,
     })
 

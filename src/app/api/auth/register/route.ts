@@ -8,6 +8,7 @@ import { rateLimit } from '@/shared/lib/rate-limit'
 import { getClientIP } from '@/shared/lib/get-client-ip'
 import { resolveAcquisitionFromRequest } from '@/shared/lib/attribution'
 import type { AcquisitionPayload } from '@/shared/lib/attribution'
+import { hasUnlimitedAccess } from '@/shared/lib/unlimited-access'
 
 export async function POST(request: NextRequest) {
   const ip = getClientIP(request)
@@ -82,6 +83,7 @@ export async function POST(request: NextRequest) {
     )
 
     const userLocale = bodyLocale === 'ru' || bodyLocale === 'en' ? bodyLocale : undefined
+    const unlimited = hasUnlimitedAccess(email)
 
     const newUser = await prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
@@ -89,6 +91,7 @@ export async function POST(request: NextRequest) {
           name: name.trim(),
           email: email.toLowerCase(),
           password: hashedPassword,
+          ...(unlimited ? { subscriptionStatus: 'active' } : {}),
           ...(userLocale && { locale: userLocale }),
           ...(acquisition && {
             acquisitionSource: acquisition.source,
@@ -156,8 +159,9 @@ export async function POST(request: NextRequest) {
       await syncUserPreferences(newUser.id, { communicationStyle: styles, goals })
     }
 
-    const trialEndsAt = AuthService.generateTrialEndDate()
-    
+    const trialEndsAt = unlimited ? null : AuthService.generateTrialEndDate()
+    const subscriptionStatus = unlimited ? 'active' : 'trial'
+
     const token = AuthService.generateToken({
       id: newUser.id,
       email: newUser.email,
@@ -165,7 +169,7 @@ export async function POST(request: NextRequest) {
       isOnboarded,
       createdAt: newUser.createdAt,
       updatedAt: newUser.updatedAt,
-      subscriptionStatus: 'trial',
+      subscriptionStatus,
       trialEndsAt,
     })
 
@@ -175,7 +179,7 @@ export async function POST(request: NextRequest) {
         email: newUser.email,
         name: newUser.name,
         isOnboarded,
-        subscriptionStatus: 'trial',
+        subscriptionStatus,
         trialEndsAt,
       },
     }, { status: 201 })

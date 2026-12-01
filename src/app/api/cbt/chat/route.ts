@@ -10,6 +10,7 @@ import { getVerifiedAuthFromRequest } from '@/shared/lib/server-auth';
 import { rateLimitAI } from '@/shared/lib/rate-limit';
 import { scanForInjection } from '@/shared/lib/input-guard';
 import { logger } from '@/shared/lib/safe-logger';
+import { hasUnlimitedAccess } from '@/shared/lib/unlimited-access';
 
 export async function POST(req: NextRequest) {
   try {
@@ -54,15 +55,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { allowed, retryAfterMs } = await rateLimitAI(user.id, message);
-    if (!allowed) {
-      return NextResponse.json(
-        { error: 'Пожалуйста, подождите немного.' },
-        {
-          status: 429,
-          headers: { 'Retry-After': String(Math.ceil(retryAfterMs / 1000)) },
-        }
-      );
+    if (!hasUnlimitedAccess(user.email)) {
+      const { allowed, retryAfterMs } = await rateLimitAI(user.id, message);
+      if (!allowed) {
+        return NextResponse.json(
+          { error: 'Пожалуйста, подождите немного.' },
+          {
+            status: 429,
+            headers: { 'Retry-After': String(Math.ceil(retryAfterMs / 1000)) },
+          }
+        );
+      }
     }
 
     const { redacted: messageToStore } = redactPII(message.trim());

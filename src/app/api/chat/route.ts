@@ -13,6 +13,7 @@ import { detectCrisis, CRISIS_RESPONSE } from '@/shared/lib/crisis-detection'
 import { defaultLocale } from '@/i18n'
 import { pickLocaleFromCookieOrUser } from '@/shared/lib/locale-detection'
 import { asyncChatErrorMessage } from '@/shared/lib/chat-error-messages'
+import { hasUnlimitedAccess } from '@/shared/lib/unlimited-access'
 
 /**
  * Обработка чата в фоне: сбор запроса через buildDaisyRequest, вызов Daisy API, сохранение через handleDaisyResponse.
@@ -157,15 +158,17 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const { allowed, retryAfterMs } = await rateLimitAI(decoded.userId, userMessage)
-    if (!allowed) {
-      return NextResponse.json(
-        { error: 'Пожалуйста, подождите немного.' },
-        {
-          status: 429,
-          headers: { 'Retry-After': String(Math.ceil(retryAfterMs / 1000)) },
-        }
-      )
+    if (!hasUnlimitedAccess(decoded.email)) {
+      const { allowed, retryAfterMs } = await rateLimitAI(decoded.userId, userMessage)
+      if (!allowed) {
+        return NextResponse.json(
+          { error: 'Пожалуйста, подождите немного.' },
+          {
+            status: 429,
+            headers: { 'Retry-After': String(Math.ceil(retryAfterMs / 1000)) },
+          }
+        )
+      }
     }
 
     if (decoded.subscriptionStatus === 'expired' || decoded.subscriptionStatus === 'cancelled') {
