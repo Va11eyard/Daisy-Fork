@@ -8,7 +8,8 @@ import {
   OAUTH_LOCALE_COOKIE,
   resolveOAuthRedirectLocale,
 } from '@/shared/lib/locale-detection'
-import { hasUnlimitedAccess } from '@/shared/lib/unlimited-access'
+import { applyCompAccess } from '@/shared/lib/apply-comp-access'
+import { compAccessFor } from '@/shared/lib/unlimited-access'
 
 export const dynamic = 'force-dynamic'
 
@@ -157,6 +158,7 @@ export async function GET(request: NextRequest) {
     )
 
     const redirectLocale = resolveOAuthRedirectLocale(request, user?.locale)
+    const granted = compAccessFor(googleUser.email)
 
     if (!user) {
       isNewUser = true
@@ -168,7 +170,7 @@ export async function GET(request: NextRequest) {
             password: '',
             googleId: googleUser.id,
             locale: redirectLocale,
-            ...(hasUnlimitedAccess(googleUser.email) ? { subscriptionStatus: 'active' } : {}),
+            ...(granted ? { subscriptionStatus: granted.status } : {}),
             ...(acquisition && {
               acquisitionSource: acquisition.source,
               acquisitionDetail: acquisition.detail,
@@ -231,16 +233,12 @@ export async function GET(request: NextRequest) {
 
     const isOnboarded = onboardingData?.completed ?? false
 
-    const unlimited = hasUnlimitedAccess(user.email)
-    if (unlimited) {
-      await prisma.user.update({
-        where: { id: user.id },
-        data: { subscriptionStatus: 'active' },
-      })
-    }
-
-    // Generate JWT token
-    const trialEndsAt = unlimited || !isNewUser ? null : AuthService.generateTrialEndDate()
+    const applied = await applyCompAccess(user.id, user.email, isNewUser ? 'trial' : 'active')
+    const trialEndsAt = applied.comp
+      ? applied.trialEndsAt
+      : isNewUser
+        ? AuthService.generateTrialEndDate()
+        : null
     const token = AuthService.generateToken({
       id: user.id,
       email: user.email,
@@ -248,7 +246,7 @@ export async function GET(request: NextRequest) {
       isOnboarded,
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
-      subscriptionStatus: unlimited || !isNewUser ? 'active' : 'trial',
+      subscriptionStatus: applied.comp ? applied.status : isNewUser ? 'trial' : 'active',
       trialEndsAt,
     })
 

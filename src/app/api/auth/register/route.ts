@@ -8,7 +8,7 @@ import { rateLimit } from '@/shared/lib/rate-limit'
 import { getClientIP } from '@/shared/lib/get-client-ip'
 import { resolveAcquisitionFromRequest } from '@/shared/lib/attribution'
 import type { AcquisitionPayload } from '@/shared/lib/attribution'
-import { hasUnlimitedAccess } from '@/shared/lib/unlimited-access'
+import { compAccessFor } from '@/shared/lib/unlimited-access'
 
 export async function POST(request: NextRequest) {
   const ip = getClientIP(request)
@@ -83,7 +83,7 @@ export async function POST(request: NextRequest) {
     )
 
     const userLocale = bodyLocale === 'ru' || bodyLocale === 'en' ? bodyLocale : undefined
-    const unlimited = hasUnlimitedAccess(email)
+    const comp = compAccessFor(email)
 
     const newUser = await prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
@@ -91,7 +91,7 @@ export async function POST(request: NextRequest) {
           name: name.trim(),
           email: email.toLowerCase(),
           password: hashedPassword,
-          ...(unlimited ? { subscriptionStatus: 'active' } : {}),
+          ...(comp ? { subscriptionStatus: comp.status } : {}),
           ...(userLocale && { locale: userLocale }),
           ...(acquisition && {
             acquisitionSource: acquisition.source,
@@ -159,8 +159,8 @@ export async function POST(request: NextRequest) {
       await syncUserPreferences(newUser.id, { communicationStyle: styles, goals })
     }
 
-    const trialEndsAt = unlimited ? null : AuthService.generateTrialEndDate()
-    const subscriptionStatus = unlimited ? 'active' : 'trial'
+    const trialEndsAt = comp ? comp.trialEndsAt : AuthService.generateTrialEndDate()
+    const subscriptionStatus = comp?.status === 'active' ? 'active' : comp?.status === 'expired' ? 'expired' : 'trial'
 
     const token = AuthService.generateToken({
       id: newUser.id,

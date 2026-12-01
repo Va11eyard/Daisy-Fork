@@ -2,7 +2,7 @@ import jwt from 'jsonwebtoken'
 import bcrypt from 'bcryptjs'
 import type { User } from '@/shared/types/auth'
 import prisma from '@/shared/lib/database'
-import { hasUnlimitedAccess } from '@/shared/lib/unlimited-access'
+import { applyCompAccess } from '@/shared/lib/apply-comp-access'
 
 const JWT_SECRET = process.env.JWT_SECRET
 const JWT_EXPIRES_IN = '7d'
@@ -69,25 +69,19 @@ export class AuthService {
     if (blacklisted || !user) return null
     if (!opts?.allowDeactivated && user.deactivatedAt) return null
 
-    const unlimited = hasUnlimitedAccess(user.email)
-    let subscriptionStatus = user.subscriptionStatus as TokenPayload['subscriptionStatus']
-    if (unlimited && subscriptionStatus !== 'active') {
-      await prisma.user.update({
-        where: { id: decoded.userId },
-        data: { subscriptionStatus: 'active' },
-      })
-      subscriptionStatus = 'active'
-    } else if (unlimited) {
-      subscriptionStatus = 'active'
-    }
+    const applied = await applyCompAccess(
+      decoded.userId,
+      user.email,
+      user.subscriptionStatus
+    )
 
     return {
       ...decoded,
       email: user.email,
       name: user.name ?? decoded.name,
       isOnboarded: user.isOnboarded,
-      subscriptionStatus,
-      trialEndsAt: unlimited ? null : decoded.trialEndsAt,
+      subscriptionStatus: applied.status,
+      trialEndsAt: applied.comp ? applied.trialEndsAt : decoded.trialEndsAt,
     }
   }
 

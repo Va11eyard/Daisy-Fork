@@ -4,7 +4,7 @@ import {
   replyScriptMismatches,
   resolveReplyLanguage,
 } from './reply-language'
-import { hasUnlimitedAccess } from './unlimited-access'
+import { compAccessFor, hasUnlimitedAccess, YEARLY_ACCESS_ENDS_AT } from './unlimited-access'
 
 describe('reply language', () => {
   it('treats an English message as English even when the UI locale is Russian', () => {
@@ -33,5 +33,14 @@ describe('unlimited access', () => {
     expect(hasUnlimitedAccess('ahmetzhanaa@gmail.com')).toBe(true)
     expect(hasUnlimitedAccess('ardakerbolatkyzy2114@gmail.com')).toBe(true)
     expect(hasUnlimitedAccess('someone-else@gmail.com')).toBe(false)
+    expect(hasUnlimitedAccess('aminaamiraliyeva@gmail.com')).toBe(false)
+  })
+
+  it('gives the dated accounts one year, then stops', () => {
+    const during = compAccessFor('Damelyak18@gmail.com', new Date('2026-12-01T12:00:00+05:00'))
+    const after = compAccessFor('aminaamiraliyeva@gmail.com', new Date('2027-12-02T00:00:00+05:00'))
+    expect(during).toEqual({ status: 'active', trialEndsAt: YEARLY_ACCESS_ENDS_AT })
+    expect(after?.status).toBe('expired')
+    expect(compAccessFor('nuraierzhan@gmail.com')?.trialEndsAt).toBeNull()
   })
 })

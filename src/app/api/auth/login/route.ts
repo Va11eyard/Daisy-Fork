@@ -4,7 +4,7 @@ import prisma from '@/shared/lib/database'
 import { apiMessages } from '@/shared/api-messages'
 import { rateLimit } from '@/shared/lib/rate-limit'
 import { getClientIP } from '@/shared/lib/get-client-ip'
-import { hasUnlimitedAccess } from '@/shared/lib/unlimited-access'
+import { applyCompAccess } from '@/shared/lib/apply-comp-access'
 
 const DUMMY_HASH = '$2a$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewY5GyYbwBRhC5ZO'
 
@@ -89,16 +89,13 @@ export async function POST(request: NextRequest) {
 
     const isOnboarded = onboardingData?.completed ?? false
 
-    const unlimited = hasUnlimitedAccess(user.email)
-    if (unlimited && user.subscriptionStatus !== 'active') {
-      await prisma.user.update({
-        where: { id: user.id },
-        data: { subscriptionStatus: 'active' },
-      })
-    }
-    const subscriptionStatus = unlimited
-      ? 'active'
-      : ((user.subscriptionStatus ?? 'trial') as 'trial' | 'active' | 'cancelled' | 'expired')
+    const applied = await applyCompAccess(
+      user.id,
+      user.email,
+      user.subscriptionStatus ?? 'trial'
+    )
+    const subscriptionStatus = applied.status
+    const trialEndsAt = applied.comp ? applied.trialEndsAt : null
 
     const token = AuthService.generateToken({
       id: user.id,
@@ -108,7 +105,7 @@ export async function POST(request: NextRequest) {
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
       subscriptionStatus,
-      trialEndsAt: null,
+      trialEndsAt,
     })
 
     const response = NextResponse.json({
@@ -118,7 +115,7 @@ export async function POST(request: NextRequest) {
         name: user.name,
         isOnboarded,
         subscriptionStatus,
-        trialEndsAt: null,
+        trialEndsAt,
       },
       requiresRestore: !!user.deactivatedAt,
     })
